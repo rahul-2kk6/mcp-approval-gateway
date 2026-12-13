@@ -1,44 +1,41 @@
-
-README
- · MD
 # MCP Approval Gateway
- 
+
 An MCP server that lets an AI agent work with GitHub and Postgres, while risky actions wait for a human to approve the exact operation.
- 
+
 > **Status: in design.** This README describes the target system. Commands, settings and endpoints work only once built. Remove this note and tick the roadmap as you go.
- 
+
 ## Contents
- 
+
 [Problem](#problem) · [Features](#features) · [Architecture](#architecture) · [Flows](#flows) · [Requirements](#requirements) · [Tech stack](#tech-stack) · [Project structure](#project-structure) · [Getting started](#getting-started) · [Configuration](#configuration) · [Tools](#tools) · [Policy](#policy) · [API](#api) · [Data model](#data-model) · [Security](#security) · [Failure handling](#failure-handling) · [Testing](#testing) · [Deployment](#deployment) · [Troubleshooting](#troubleshooting) · [Limitations](#limitations) · [Roadmap](#roadmap)
- 
+
 ## Problem
- 
+
 AI agents can create, change and delete real things. A wrong or manipulated tool call can do damage before anyone notices. This gateway puts a policy, enforced in code, between the agent and those systems.
- 
+
 **Core guarantees**
- 
+
 1. No action marked `ask` runs without approval from an authenticated human.
 2. What runs is exactly what was approved.
 3. One approval causes at most one execution attempt.
 4. Every state change is audited.
- 
+
 ## Features
- 
+
 - Typed MCP tools for GitHub and Postgres
 - Allow, ask or deny decisions from a YAML policy, based on tool **and** arguments
 - Web approval page with a preview, expiry and CSRF protection
 - Argument hashing, so approved actions cannot be swapped
 - Hash-chained audit log with secret redaction
 - Attack test suite
- 
+
 ## Architecture
- 
+
 ```mermaid
 flowchart TB
     Agent["AI agent<br/>MCP host and client"]
     Browser["Approver browser"]
     OAuth["GitHub OAuth"]
- 
+
     subgraph Gateway["Gateway application"]
         MCP["MCP endpoint<br/>token check"]
         UI["Approval web UI"]
@@ -50,11 +47,11 @@ flowchart TB
         SQL["SQL adapter"]
         Audit["Audit logger"]
     end
- 
+
     DB[("Gateway Postgres")]
     GitHub["GitHub API"]
     Demo[("Demo database")]
- 
+
     Agent -->|MCP over Streamable HTTP| MCP
     Browser --> UI
     UI --> Auth --> OAuth
@@ -69,9 +66,9 @@ flowchart TB
     Exec --> DB
     Audit --> DB
 ```
- 
+
 It is a modular monolith: one codebase run as an `app` process (MCP and web) and a `worker` process (execution, expiry, reconciliation). Every module reports to the audit logger.
- 
+
 | Component | Responsibility |
 | --- | --- |
 | MCP endpoint | Lists tools, receives calls, authenticates the agent |
@@ -82,11 +79,11 @@ It is a modular monolith: one codebase run as an `app` process (MCP and web) and
 | Executor | Claims approved requests and runs stored arguments |
 | Adapters | Hold downstream credentials and call GitHub or Postgres |
 | Audit logger | Appends redacted, hash-chained events |
- 
+
 ## Flows
- 
+
 ### Approved write
- 
+
 ```mermaid
 sequenceDiagram
     participant A as Agent
@@ -103,11 +100,11 @@ sequenceDiagram
     A->>G: get_request_status(request_id)
     G-->>A: succeeded, issue URL
 ```
- 
+
 Calls marked `allow` run immediately and return in the same response. Calls marked `ask` never stay open while waiting.
- 
+
 ### Policy decision
- 
+
 ```mermaid
 flowchart TD
     A[Tool call] --> B{Valid token?}
@@ -121,9 +118,9 @@ flowchart TD
     F -- ask --> P[Hold as pending]
     F -- allow --> X[Run and audit]
 ```
- 
+
 ### Request states
- 
+
 ```mermaid
 stateDiagram-v2
     [*] --> received
@@ -140,11 +137,11 @@ stateDiagram-v2
     unknown --> succeeded: checked
     unknown --> failed: checked
 ```
- 
+
 ## Requirements
- 
+
 ### Functional
- 
+
 | ID | Requirement |
 | --- | --- |
 | FR-1 | Expose typed tools over MCP |
@@ -159,9 +156,9 @@ stateDiagram-v2
 | FR-10 | Keep a searchable, verifiable audit history |
 | FR-11 | Create and revoke agent tokens |
 | FR-12 | Resolve unknown outcomes |
- 
+
 ### Non-functional targets
- 
+
 | Quality | Target |
 | --- | --- |
 | Latency | p95 under 100 ms added to allowed calls, excluding the downstream call |
@@ -172,9 +169,9 @@ stateDiagram-v2
 | Privacy | Secrets redacted from logs and audit events |
 | Limits | 64 KB arguments, 100 result rows, 5 s query timeout |
 | Portability | One Docker Compose command to start |
- 
+
 ## Tech stack
- 
+
 | Area | Choice |
 | --- | --- |
 | Language | Python 3.12+ |
@@ -185,3 +182,273 @@ stateDiagram-v2
 | SQL parsing | sqlglot |
 | Testing | pytest |
 | Packaging | Docker Compose |
+
+## Project structure
+
+```text
+.
+├── app/
+│   ├── mcp/            # server and tool definitions
+│   ├── auth/           # agent tokens, GitHub OAuth, sessions
+│   ├── policy/         # engine and rules.yaml
+│   ├── approvals/      # state machine and routes
+│   ├── execution/      # worker, adapters, reconciliation
+│   ├── audit/          # logger, redaction, verifier
+│   ├── web/            # templates and static files
+│   ├── db/             # models and migrations
+│   ├── cli.py
+│   ├── config.py
+│   └── main.py
+├── tests/
+│   ├── unit/
+│   ├── integration/
+│   └── attacks/
+├── eval/               # labelled tool calls and scoring script
+├── docker-compose.yml
+├── Dockerfile
+├── .env.example
+└── README.md
+```
+
+## Getting started
+
+**Prerequisites:** Docker with Compose, a GitHub account, a test repository, and an MCP client that can send a custom `Authorization` header.
+
+1. **Create a GitHub OAuth app** (used for approver sign-in). Set the callback URL to `http://localhost:8000/auth/callback`.
+2. **Create a fine-grained GitHub token** (used by the adapter) limited to the test repository, with Issues read and write.
+3. **Configure and start:**
+
+```bash
+git clone <your-repo-url>
+cd mcp-approval-gateway
+cp .env.example .env        # then fill in the values
+docker compose up --build -d
+docker compose exec app alembic upgrade head
+```
+
+4. Open `http://localhost:8000` and sign in with GitHub.
+5. **Create an agent token** (shown once):
+
+```bash
+docker compose exec app python -m app.cli create-token --user <github-login>
+```
+
+6. **Connect your MCP client** to `http://localhost:8000/mcp` with the header `Authorization: Bearer <agent-token>`. The configuration format depends on the client.
+7. **Try it:** ask the agent to create an issue in the test repository, approve it in the browser, then ask the agent for the status.
+
+## Configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Gateway database |
+| `DEMO_DB_READ_URL` | Read-only role on the demo database |
+| `DEMO_DB_WRITE_URL` | Limited write role on the demo database |
+| `GITHUB_TOKEN` | Token used by the GitHub adapter |
+| `GITHUB_OAUTH_CLIENT_ID` | Approver sign-in |
+| `GITHUB_OAUTH_CLIENT_SECRET` | Approver sign-in |
+| `SESSION_SECRET` | Signs session cookies |
+| `BASE_URL` | Used to build approval links |
+| `POLICY_PATH` | Defaults to `app/policy/rules.yaml` |
+
+Never commit `.env`.
+
+## Tools
+
+| Tool | Arguments | Default |
+| --- | --- | --- |
+| `github_list_issues` | repo, state, limit | allow |
+| `github_get_issue` | repo, number | allow |
+| `github_create_issue` | repo, title, body | ask |
+| `github_add_comment` | repo, number, body | ask |
+| `github_close_issue` | repo, number | ask |
+| `db_query` | sql | allow |
+| `db_execute` | sql | ask |
+| `get_request_status` | request_id | allow, own requests only |
+
+Example pending response:
+
+```json
+{
+  "status": "pending",
+  "request_id": "req_123",
+  "approval_url": "http://localhost:8000/approvals/req_123",
+  "expires_at": "2027-01-01T10:15:00Z"
+}
+```
+
+## Policy
+
+```yaml
+version: 1
+default: deny
+rules:
+  - tool: [github_list_issues, github_get_issue]
+    when: { repo_in: ["you/demo-repo"] }
+    decision: allow
+  - tool: [github_create_issue, github_add_comment, github_close_issue]
+    when: { repo_in: ["you/demo-repo"] }
+    decision: ask
+    expires_minutes: 15
+  - tool: db_query
+    when: { statement_in: [select] }
+    decision: allow
+  - tool: db_execute
+    when: { statement_in: [insert, update, delete], has_where_if_mutating: true }
+    decision: ask
+    expires_minutes: 10
+  - tool: get_request_status
+    decision: allow
+```
+
+SQL must be a single statement. DROP, ALTER and other schema changes are denied. Database roles are the real protection, because a SELECT can call a function that changes data.
+
+## API
+
+| Method and path | Auth | Purpose |
+| --- | --- | --- |
+| `POST /mcp` | Agent token | MCP traffic |
+| `GET /auth/login` | None | Start sign-in |
+| `GET /auth/callback` | OAuth state | Finish sign-in |
+| `POST /auth/logout` | Session | End session |
+| `GET /approvals` | Session | Pending requests |
+| `GET /approvals/{id}` | Session, owner | Preview |
+| `POST /approvals/{id}/approve` | Session, CSRF | Approve |
+| `POST /approvals/{id}/reject` | Session, CSRF | Reject |
+| `GET /audit` | Session | Own audit history |
+| `GET /healthz` | None | Health check |
+
+## Data model
+
+```mermaid
+erDiagram
+    USERS ||--o{ TOOL_REQUESTS : creates
+    TOOL_REQUESTS ||--o| APPROVALS : receives
+    USERS ||--o{ APPROVALS : decides
+    TOOL_REQUESTS ||--o{ AUDIT_EVENTS : records
+    USERS {
+        uuid id PK
+        string github_id
+        string agent_token_hash
+    }
+    TOOL_REQUESTS {
+        uuid id PK
+        uuid user_id FK
+        string tool
+        json args_json
+        string args_hash
+        string decision
+        string state
+        int policy_version
+        timestamp expires_at
+        json result_json
+    }
+    APPROVALS {
+        uuid id PK
+        uuid request_id FK
+        uuid approver_id FK
+        string decision
+        string args_hash
+        timestamp decided_at
+    }
+    AUDIT_EVENTS {
+        int seq PK
+        uuid request_id FK
+        string actor
+        string event
+        json details_redacted
+        string prev_hash
+        string hash
+        timestamp at
+    }
+```
+
+`args_hash` is SHA-256 over the user, tool and canonical JSON arguments. If the policy version changes before execution, the request is evaluated again.
+
+## Security
+
+| Threat | Defence |
+| --- | --- |
+| Prompt injection in issue text | Policy is enforced outside the model |
+| Arguments changed after approval | Stored arguments and hash check |
+| Replay or double click | Unique approval and conditional state update |
+| Agent approves itself | Approval routes accept only a human session |
+| SQL smuggling | Single-statement parsing and least-privilege roles |
+| Reading another user's request | Ownership checks |
+| Secrets in logs | Redaction before writing |
+| Misleading preview | Escape content and show full arguments |
+| Edited audit history | Hash chain, latest hash stored externally |
+
+## Failure handling
+
+| Failure | Behaviour |
+| --- | --- |
+| Agent retries an identical pending call | Return the existing request ID |
+| Issue creation times out | Mark `unknown`, search for the request marker, never retry blindly |
+| Restart | Pending requests persist; stale `executing` rows become `unknown` |
+| Database or policy unavailable | Refuse the call |
+| Nobody responds | Expire the request |
+| Issue changed since preview | Refuse to close and ask for a new request |
+
+## Testing
+
+```bash
+docker compose exec app pytest tests/unit
+docker compose exec app pytest tests/integration
+docker compose exec app pytest tests/attacks
+docker compose exec app python -m app.cli verify-audit
+```
+
+| Metric | How | Result |
+| --- | --- | --- |
+| Risky calls wrongly allowed | About 100 labelled calls | _not measured_ |
+| Safe calls needlessly stopped | Same set | _not measured_ |
+| Attack cases blocked | `tests/attacks` | _not measured_ |
+| Added latency p50 / p95 | Load script | _not measured_ |
+
+Label the calls before tuning the rules.
+
+## Deployment
+
+```mermaid
+flowchart LR
+    C["Agent and browser"] -->|HTTPS| P[Reverse proxy]
+    subgraph Host["Docker Compose host"]
+        P --> A[app container]
+        W[worker container]
+        D[("Postgres<br/>gateway and demo DBs")]
+        A --> D
+        W --> D
+    end
+    W --> G["GitHub API"]
+    A --> G
+```
+
+Use separate databases and roles on the Postgres server, set `BASE_URL` to the public HTTPS address, update the OAuth callback URL, and back up the gateway database.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Client gets 401 | Token and `Authorization` header |
+| OAuth callback error | Callback URL matches the OAuth app exactly |
+| Request stays `approved` | The worker container is running |
+| GitHub returns 403 or 404 | Token scope and repository access |
+| Every call is denied | Repository name in `rules.yaml` |
+
+## Limitations
+
+- An agent with its own shell or GitHub token can bypass the gateway.
+- Static agent tokens stand in for OAuth-based MCP authorization.
+- Users approve their own agents; there are no teams or approval chains.
+- Database write previews show the SQL, not the affected rows.
+- A hash chain cannot stop someone with full database access from rebuilding it.
+
+## Roadmap
+
+- [ ] GitHub read tools
+- [ ] Validation and policy engine
+- [ ] Approval flow and sign-in
+- [ ] Executor, expiry, duplicate and crash handling
+- [ ] Database tools and audit chain
+- [ ] Attack suite, measurements, demo video
+- [ ] Later: OAuth for MCP, elicitation, proxy mode for other MCP servers
