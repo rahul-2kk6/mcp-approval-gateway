@@ -1,6 +1,6 @@
 # MCP Approval Gateway
 
-An MCP server that lets an AI agent work with GitHub and Postgres, while risky actions wait for a human to approve the exact operation.
+An MCP server that lets an AI agent work with GitHub and Postgres, while risky actions wait for a human to approve the exact required operation.
 
 > **Status: in design.** This README describes the target system. Commands, settings and endpoints work only once built. Remove this note and tick the roadmap as you go.
 
