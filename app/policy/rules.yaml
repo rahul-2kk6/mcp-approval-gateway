@@ -1,0 +1,28 @@
+version: 1
+default: deny
+rules:
+  - tool: [github_list_issues, github_get_issue]
+    when:
+      repo_in: ["example/gateway-sandbox"]
+    decision: allow
+
+  - tool: [github_create_issue, github_add_comment, github_close_issue]
+    when:
+      repo_in: ["example/gateway-sandbox"]
+    decision: ask
+    expires_minutes: 15
+
+  - tool: db_query
+    when:
+      statement_in: [select]
+    decision: allow
+
+  - tool: db_execute
+    when:
+      statement_in: [insert, update, delete]
+      has_where_if_mutating: true
+    decision: ask
+    expires_minutes: 10
+
+  - tool: get_request_status
+    decision: allow
