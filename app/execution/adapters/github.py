@@ -131,10 +131,57 @@ class HttpxGitHubAdapter:
         body: str,
         request_marker: str | None = None,
     ) -> dict[str, Any]:
-        raise NotImplementedError("github add_comment not implemented yet")
+        """Add a comment to an existing GitHub issue."""
+        _validate_repo(repo)
+        if number < 1:
+            raise GitHubAdapterError("Issue number must be >= 1")
+        if not body or not body.strip():
+            raise GitHubAdapterError("Comment body must be non-empty")
 
-    def close_issue(self, repo: str, number: int) -> dict[str, Any]:
-        raise NotImplementedError("github close_issue not implemented yet")
+        final_body = body.strip()
+        if request_marker:
+            marker_comment = f"<!-- gateway-request:{request_marker} -->"
+            if marker_comment not in final_body:
+                final_body = f"{final_body}\n\n{marker_comment}"
+
+        item = self._request_json(
+            "POST",
+            f"/repos/{repo}/issues/{number}/comments",
+            json={"body": final_body},
+        )
+        return {
+            "id": item["id"],
+            "url": item["html_url"],
+            "body": item.get("body") or "",
+            "user": (item.get("user") or {}).get("login"),
+            "created_at": item.get("created_at"),
+            "updated_at": item.get("updated_at"),
+        }
+
+    def close_issue(
+        self,
+        repo: str,
+        number: int,
+        expected_updated_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Close a GitHub issue, refusing if it changed since preview."""
+        _validate_repo(repo)
+        if number < 1:
+            raise GitHubAdapterError("Issue number must be >= 1")
+
+        if expected_updated_at is not None:
+            current = self.get_issue(repo, number)
+            if current.get("updated_at") != expected_updated_at:
+                raise GitHubAdapterError(
+                    "Issue changed since preview; please submit a new request"
+                )
+
+        item = self._request_json(
+            "PATCH",
+            f"/repos/{repo}/issues/{number}",
+            json={"state": "closed"},
+        )
+        return _normalize_issue(item, include_body=True)
 
     def find_by_marker(self, repo: str, marker: str) -> dict[str, Any] | None:
         raise NotImplementedError("github find_by_marker not implemented yet")

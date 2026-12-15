@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Any, Literal
 
 from app.approvals.service import submit_request
@@ -30,6 +31,48 @@ def _require_current_user():
     if user is None:
         raise PermissionError("Authenticated user context is required")
     return user
+
+
+def _run_policy_gated_tool(
+    tool_name: str,
+    raw_args: dict[str, Any],
+    execute_fn: Callable[[dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    validated = validate_tool_args(tool_name, raw_args)
+    policy = evaluate(tool_name, validated)
+    actor = _current_actor()
+
+    if policy.decision == "deny":
+        record(
+            actor=actor,
+            event="tool_denied",
+            details={"tool": tool_name, "reason": policy.reason, **validated},
+        )
+        raise ToolDeniedError(policy.reason)
+
+    if policy.decision == "ask":
+        user = _require_current_user()
+        submitted = submit_request(user.id, tool_name, validated, policy)
+        record(
+            actor=actor,
+            event="tool_pending",
+            request_id=submitted.request_id,
+            details={"tool": tool_name, "reason": policy.reason},
+        )
+        return {
+            "status": submitted.state,
+            "request_id": str(submitted.request_id),
+            "approval_url": submitted.approval_url,
+            "expires_at": submitted.expires_at.isoformat() if submitted.expires_at else None,
+        }
+
+    result = execute_fn(validated)
+    record(
+        actor=actor,
+        event="tool_executed",
+        details={"tool": tool_name, "repo": validated["repo"], "number": result.get("number")},
+    )
+    return result
 
 
 @mcp_server.tool()
@@ -74,46 +117,39 @@ def github_get_issue(repo: str, number: int) -> dict[str, Any]:
 @mcp_server.tool()
 def github_create_issue(repo: str, title: str, body: str = "") -> dict[str, Any]:
     """Create a GitHub issue (policy-gated; submits for human approval when 'ask')."""
-    validated = validate_tool_args(
+    return _run_policy_gated_tool(
         "github_create_issue",
         {"repo": repo, "title": title, "body": body},
+        lambda args: get_github_adapter().create_issue(
+            repo=args["repo"],
+            title=args["title"],
+            body=args["body"],
+        ),
     )
-    policy = evaluate("github_create_issue", validated)
-    actor = _current_actor()
 
-    if policy.decision == "deny":
-        record(
-            actor=actor,
-            event="tool_denied",
-            details={"tool": "github_create_issue", "reason": policy.reason, **validated},
-        )
-        raise ToolDeniedError(policy.reason)
 
-    if policy.decision == "ask":
-        user = _require_current_user()
-        submitted = submit_request(user.id, "github_create_issue", validated, policy)
-        record(
-            actor=actor,
-            event="tool_pending",
-            request_id=submitted.request_id,
-            details={"tool": "github_create_issue", "reason": policy.reason},
-        )
-        return {
-            "status": submitted.state,
-            "request_id": str(submitted.request_id),
-            "approval_url": submitted.approval_url,
-            "expires_at": submitted.expires_at.isoformat() if submitted.expires_at else None,
-        }
-
-    adapter = get_github_adapter()
-    issue = adapter.create_issue(
-        repo=validated["repo"],
-        title=validated["title"],
-        body=validated["body"],
+@mcp_server.tool()
+def github_add_comment(repo: str, number: int, body: str) -> dict[str, Any]:
+    """Add a comment to a GitHub issue (policy-gated; held as pending when 'ask')."""
+    return _run_policy_gated_tool(
+        "github_add_comment",
+        {"repo": repo, "number": number, "body": body},
+        lambda args: get_github_adapter().add_comment(
+            repo=args["repo"],
+            number=args["number"],
+            body=args["body"],
+        ),
     )
-    record(
-        actor=actor,
-        event="tool_executed",
-        details={"tool": "github_create_issue", "repo": validated["repo"], "number": issue.get("number")},
+
+
+@mcp_server.tool()
+def github_close_issue(repo: str, number: int) -> dict[str, Any]:
+    """Close a GitHub issue (policy-gated; held as pending when 'ask')."""
+    return _run_policy_gated_tool(
+        "github_close_issue",
+        {"repo": repo, "number": number},
+        lambda args: get_github_adapter().close_issue(
+            repo=args["repo"],
+            number=args["number"],
+        ),
     )
-    return issue
