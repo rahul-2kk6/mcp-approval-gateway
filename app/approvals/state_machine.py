@@ -1,5 +1,19 @@
-from app.approvals.service import RequestState
+from typing import Literal
+
 from app.policy.engine import Decision
+
+RequestState = Literal[
+    "received",
+    "denied",
+    "pending",
+    "approved",
+    "rejected",
+    "expired",
+    "executing",
+    "succeeded",
+    "failed",
+    "unknown",
+]
 
 VALID_TRANSITIONS: dict[RequestState, frozenset[RequestState]] = {
     "received": frozenset({"denied", "pending", "approved"}),

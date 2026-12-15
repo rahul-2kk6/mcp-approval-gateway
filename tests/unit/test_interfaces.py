@@ -1,10 +1,18 @@
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
-from app.approvals.service import get_status, submit_request
+from app.approvals.service import (
+    RequestStatus,
+    SubmitResult,
+    get_status,
+    submit_request,
+)
 from app.audit.logger import record
 from app.config import settings
+from app.db.base import Base
 from app.db.models import Approval, AuditEvent, ToolRequest, User
 from app.execution.adapters.github import StubGitHubAdapter
 from app.execution.adapters.sql import StubSQLAdapter
@@ -29,15 +37,30 @@ def test_policy_stub_fails_closed():
     assert result.decision == "deny"
 
 
-def test_approval_stubs_raise_not_implemented():
+def test_approval_service_contract_returns_submit_and_status(tmp_path):
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'contract.db'}")
+    Base.metadata.create_all(engine)
     user_id = uuid4()
     policy_result = PolicyResult(decision="ask", reason="needs approval", expires_minutes=15)
 
-    with pytest.raises(NotImplementedError):
-        submit_request(user_id, "github_create_issue", {"title": "test"}, policy_result)
+    with Session(engine) as db:
+        db.add(User(id=user_id, github_id="contract-user"))
+        db.commit()
 
-    with pytest.raises(NotImplementedError):
-        get_status(user_id, uuid4())
+        submitted = submit_request(
+            user_id,
+            "github_create_issue",
+            {"title": "test"},
+            policy_result,
+            db=db,
+        )
+        assert isinstance(submitted, SubmitResult)
+        assert submitted.state == "pending"
+
+        status = get_status(user_id, submitted.request_id, db=db)
+        assert isinstance(status, RequestStatus)
+        assert status.state == "pending"
+    engine.dispose()
 
 
 def test_audit_stub_is_noop():
