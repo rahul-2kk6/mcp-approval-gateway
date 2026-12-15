@@ -28,12 +28,12 @@ class ToolRequest(Base):
     __tablename__ = "tool_requests"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
     tool: Mapped[str] = mapped_column(String(128), nullable=False)
     args_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
-    args_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    args_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     decision: Mapped[str] = mapped_column(String(16), nullable=False)
-    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    state: Mapped[str] = mapped_column(String(16), index=True, nullable=False)
     policy_version: Mapped[int] = mapped_column(Integer, nullable=False)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     result_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
@@ -58,7 +58,7 @@ class AuditEvent(Base):
     __tablename__ = "audit_events"
 
     seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    request_id: Mapped[UUID | None] = mapped_column(ForeignKey("tool_requests.id"), nullable=True)
+    request_id: Mapped[UUID | None] = mapped_column(ForeignKey("tool_requests.id"), index=True, nullable=True)
     actor: Mapped[str] = mapped_column(String(128), nullable=False)
     event: Mapped[str] = mapped_column(String(64), nullable=False)
     details_redacted: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
