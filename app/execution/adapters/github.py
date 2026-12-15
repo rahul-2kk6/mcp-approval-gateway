@@ -1,4 +1,127 @@
+import re
 from typing import Any
+
+import httpx
+
+_REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+class GitHubAdapterError(RuntimeError):
+    """Raised when a GitHub API request fails or inputs are invalid."""
+
+
+def _validate_repo(repo: str) -> str:
+    if not _REPO_PATTERN.match(repo) or ".." in repo:
+        raise GitHubAdapterError(f"Invalid repository format: {repo!r} (expected 'owner/repo')")
+    owner, name = repo.split("/", 1)
+    if owner in {".", ".."} or name in {".", ".."}:
+        raise GitHubAdapterError(f"Invalid repository format: {repo!r} (expected 'owner/repo')")
+    return repo
+
+
+def _normalize_issue(item: dict[str, Any], *, include_body: bool) -> dict[str, Any]:
+    issue: dict[str, Any] = {
+        "number": item["number"],
+        "title": item["title"],
+        "state": item["state"],
+        "url": item["html_url"],
+        "user": (item.get("user") or {}).get("login"),
+        "labels": [label["name"] for label in item.get("labels", []) if "name" in label],
+        "created_at": item.get("created_at"),
+        "updated_at": item.get("updated_at"),
+    }
+    if include_body:
+        issue["body"] = item.get("body") or ""
+    return issue
+
+
+class HttpxGitHubAdapter:
+    """GitHub REST API adapter backed by httpx."""
+
+    def __init__(
+        self,
+        token: str,
+        *,
+        base_url: str = "https://api.github.com",
+        timeout: float = 10.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        if not token:
+            raise GitHubAdapterError("GITHUB_TOKEN is not configured")
+        self._client = httpx.Client(
+            base_url=base_url,
+            timeout=timeout,
+            transport=transport,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+        )
+
+    def _request_json(self, method: str, path: str, **kwargs: Any) -> Any:
+        try:
+            response = self._client.request(method, path, **kwargs)
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise GitHubAdapterError(
+                f"GitHub API error {exc.response.status_code} on {path}"
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise GitHubAdapterError(f"GitHub request failed on {path}: {exc}") from exc
+        return response.json()
+
+    def list_issues(self, repo: str, state: str = "open", limit: int = 20) -> list[dict[str, Any]]:
+        """List issues in a GitHub repository (excluding pull requests)."""
+        _validate_repo(repo)
+        if state not in {"open", "closed", "all"}:
+            raise GitHubAdapterError(f"Invalid issue state: {state!r}")
+        if not 1 <= limit <= 100:
+            raise GitHubAdapterError("limit must be between 1 and 100")
+
+        items = self._request_json(
+            "GET",
+            f"/repos/{repo}/issues",
+            params={"state": state, "per_page": limit},
+        )
+        return [
+            _normalize_issue(item, include_body=False)
+            for item in items
+            if "pull_request" not in item
+        ]
+
+    def get_issue(self, repo: str, number: int) -> dict[str, Any]:
+        """Fetch a single GitHub issue by number."""
+        _validate_repo(repo)
+        if number < 1:
+            raise GitHubAdapterError("Issue number must be >= 1")
+
+        item = self._request_json("GET", f"/repos/{repo}/issues/{number}")
+        return _normalize_issue(item, include_body=True)
+
+    def create_issue(
+        self,
+        repo: str,
+        title: str,
+        body: str,
+        request_marker: str | None = None,
+    ) -> dict[str, Any]:
+        raise NotImplementedError("github create_issue not implemented yet")
+
+    def add_comment(
+        self,
+        repo: str,
+        number: int,
+        body: str,
+        request_marker: str | None = None,
+    ) -> dict[str, Any]:
+        raise NotImplementedError("github add_comment not implemented yet")
+
+    def close_issue(self, repo: str, number: int) -> dict[str, Any]:
+        raise NotImplementedError("github close_issue not implemented yet")
+
+    def find_by_marker(self, repo: str, marker: str) -> dict[str, Any] | None:
+        raise NotImplementedError("github find_by_marker not implemented yet")
 
 
 class StubGitHubAdapter:
