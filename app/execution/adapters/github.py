@@ -103,10 +103,26 @@ class HttpxGitHubAdapter:
         self,
         repo: str,
         title: str,
-        body: str,
+        body: str = "",
         request_marker: str | None = None,
     ) -> dict[str, Any]:
-        raise NotImplementedError("github create_issue not implemented yet")
+        """Create a GitHub issue, optionally embedding a reconciliation marker."""
+        _validate_repo(repo)
+        if not title or not title.strip():
+            raise GitHubAdapterError("Issue title must be non-empty")
+
+        final_body = body
+        if request_marker:
+            marker_comment = f"<!-- gateway-request:{request_marker} -->"
+            if marker_comment not in final_body:
+                final_body = f"{final_body}\n\n{marker_comment}".strip()
+
+        item = self._request_json(
+            "POST",
+            f"/repos/{repo}/issues",
+            json={"title": title.strip(), "body": final_body},
+        )
+        return _normalize_issue(item, include_body=True)
 
     def add_comment(
         self,
