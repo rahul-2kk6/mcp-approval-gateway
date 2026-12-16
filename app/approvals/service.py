@@ -47,6 +47,18 @@ class RequestStatus(BaseModel):
     result: dict[str, Any] | None = None
 
 
+class PendingRequestItem(BaseModel):
+    """Pending request summary shown on the human approvals list page."""
+
+    request_id: UUID
+    tool: str
+    args: dict[str, Any]
+    args_pretty: str
+    state: RequestState
+    policy_version: int
+    expires_at: datetime | None = None
+
+
 def _ensure_utc(value: datetime) -> datetime:
     """Normalize naive or offset datetimes to timezone-aware UTC."""
     if value.tzinfo is None:
@@ -193,3 +205,48 @@ def get_status(
             expires_at=expires_at,
             result=request_row.result_json,
         )
+
+
+def list_pending_requests(
+    user_id: UUID,
+    *,
+    db: Session | None = None,
+    now: datetime | None = None,
+) -> list[PendingRequestItem]:
+    """Return active pending requests owned by user_id, expiring stale ones first."""
+    current_time = _ensure_utc(now or datetime.now(UTC))
+
+    with _session_scope(db) as session:
+        rows = session.scalars(
+            select(ToolRequest)
+            .where(
+                ToolRequest.user_id == user_id,
+                ToolRequest.state == "pending",
+            )
+            .order_by(ToolRequest.expires_at.asc())
+        ).all()
+
+        items: list[PendingRequestItem] = []
+        expired_any = False
+        for row in rows:
+            exp = _ensure_utc(row.expires_at) if row.expires_at else None
+            if exp is not None and exp <= current_time:
+                row.state = transition_state("pending", "expired")
+                expired_any = True
+                continue
+            items.append(
+                PendingRequestItem(
+                    request_id=row.id,
+                    tool=row.tool,
+                    args=row.args_json,
+                    args_pretty=json.dumps(row.args_json, indent=2, sort_keys=True, ensure_ascii=False),
+                    state=cast(RequestState, row.state),
+                    policy_version=row.policy_version,
+                    expires_at=exp,
+                )
+            )
+
+        if expired_any:
+            session.commit()
+
+        return items

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Sign in · MCP Approval Gateway{% endblock %}
+{% block content %}
+<div class="card">
+  <h1 style="margin-top:0;">Human Approval Console</h1>
+  <p class="muted">
+    Sign in with GitHub to review and approve pending AI agent requests.
+    Only requests owned by your GitHub account are shown.
+  </p>
+  {% if oauth_configured %}
+  <p style="margin-bottom:0;">
+    <a class="btn" href="/auth/login">Sign in with GitHub</a>
+  </p>
+  {% else %}
+  <p class="muted" style="margin-bottom:0;">
+    GitHub OAuth is not configured yet. Set <code>GITHUB_OAUTH_CLIENT_ID</code> and
+    <code>GITHUB_OAUTH_CLIENT_SECRET</code> in <code>.env</code>.
+  </p>
+  {% endif %}
+</div>
+{% endblock %}
