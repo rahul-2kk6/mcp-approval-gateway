@@ -2,29 +2,42 @@ import hashlib
 import json
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.approvals.state_machine import (
     RequestState,
+    can_transition,
     initial_state_for_decision,
     transition_state,
 )
 from app.audit.logger import record
 from app.config import settings
-from app.db.models import ToolRequest
+from app.db.models import Approval, ToolRequest
 from app.db.session import SessionLocal
 from app.policy.engine import PolicyResult
 
 DEFAULT_EXPIRES_MINUTES = 15
 
+ApprovalAction = Literal["approve", "reject"]
+
+_ACTION_TARGET_STATES: dict[ApprovalAction, RequestState] = {
+    "approve": "approved",
+    "reject": "rejected",
+}
+
 
 class RequestNotFoundError(LookupError):
     """Raised when a tool request does not exist or is not owned by the caller."""
+
+
+class RequestConflictError(RuntimeError):
+    """Raised when a request cannot transition due to its current state."""
 
 
 class SubmitResult(BaseModel):
@@ -319,3 +332,76 @@ def list_pending_requests(
             session.commit()
 
         return items
+
+
+def decide_request(
+    user_id: UUID,
+    request_id: UUID,
+    action: ApprovalAction,
+    *,
+    db: Session | None = None,
+    now: datetime | None = None,
+) -> RequestStatus:
+    """Atomically approve or reject an owned pending request and record an Approval row."""
+    target_state = _ACTION_TARGET_STATES.get(action)
+    if target_state is None:
+        raise ValueError(f"Unsupported approval action: {action!r}")
+
+    current_time = _ensure_utc(now or datetime.now(UTC))
+
+    with _session_scope(db) as session:
+        row = _load_owned_request(session, user_id, request_id, current_time)
+        if not can_transition(cast(RequestState, row.state), target_state):
+            raise RequestConflictError(
+                f"Cannot {action} request {request_id} in state '{row.state}'"
+            )
+
+        updated = session.execute(
+            update(ToolRequest)
+            .where(
+                ToolRequest.id == request_id,
+                ToolRequest.user_id == user_id,
+                ToolRequest.state == "pending",
+            )
+            .values(state=target_state)
+        )
+        if updated.rowcount != 1:
+            session.rollback()
+            raise RequestConflictError(
+                f"Request {request_id} is no longer pending"
+            )
+
+        approval = Approval(
+            id=uuid4(),
+            request_id=row.id,
+            approver_id=user_id,
+            decision=target_state,
+            args_hash=row.args_hash,
+            decided_at=current_time,
+        )
+        session.add(approval)
+        try:
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            raise RequestConflictError(
+                f"Approval already recorded for request {request_id}"
+            ) from exc
+
+        session.refresh(row)
+        expires_at = _ensure_utc(row.expires_at) if row.expires_at else None
+
+        record(
+            actor=str(user_id),
+            event=f"request_{target_state}",
+            details={"tool": row.tool, "args_hash": row.args_hash},
+            request_id=row.id,
+        )
+        return RequestStatus(
+            request_id=row.id,
+            tool=row.tool,
+            state=cast(RequestState, row.state),
+            decision=row.decision,
+            expires_at=expires_at,
+            result=row.result_json,
+        )

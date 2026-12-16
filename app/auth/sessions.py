@@ -1,3 +1,4 @@
+import hmac
 import secrets
 from dataclasses import dataclass
 from typing import Annotated
@@ -155,3 +156,12 @@ def require_human_session(
 OptionalHumanSession = Annotated[tuple[User, SessionPayload] | None, Depends(get_optional_human_session)]
 HumanSession = Annotated[tuple[User, SessionPayload], Depends(require_human_session)]
 DbSession = Annotated[Session, Depends(get_db)]
+
+
+def verify_csrf_token(payload: SessionPayload, submitted_token: str | None) -> None:
+    """Validate that a submitted form CSRF token matches the signed session token."""
+    if not submitted_token or not hmac.compare_digest(payload.csrf_token, submitted_token):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid or missing CSRF token",
+        )
