@@ -3,12 +3,12 @@ default: deny
 rules:
   - tool: [github_list_issues, github_get_issue]
     when:
-      repo_in: ["example/gateway-sandbox"]
+      repo_in: ["naani-code143/gateway-sandbox", "example/gateway-sandbox"]
     decision: allow
 
   - tool: [github_create_issue, github_add_comment, github_close_issue]
     when:
-      repo_in: ["example/gateway-sandbox"]
+      repo_in: ["naani-code143/gateway-sandbox", "example/gateway-sandbox"]
     decision: ask
     expires_minutes: 15
 
