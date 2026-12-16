@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Preview {{ preview.tool }} · MCP Approval Gateway{% endblock %}
+{% block content %}
+<p style="margin-top:0;">
+  <a href="/approvals" style="color:var(--accent); text-decoration:none;">&larr; Back to pending approvals</a>
+</p>
+
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
+    <div>
+      <h1 style="margin:0 0 0.25rem;"><code>{{ preview.tool }}</code></h1>
+      <span class="muted">Request <code>{{ preview.request_id }}</code></span>
+    </div>
+    <span class="badge">{{ preview.state }}</span>
+  </div>
+
+  <table style="margin-top:1rem;">
+    <tbody>
+      <tr>
+        <th style="width:180px;">Policy decision</th>
+        <td><code>{{ preview.decision }}</code> (policy v{{ preview.policy_version }})</td>
+      </tr>
+      <tr>
+        <th>Arguments hash</th>
+        <td><code>{{ preview.args_hash }}</code></td>
+      </tr>
+      <tr>
+        <th>Expires at</th>
+        <td>
+          {% if preview.expires_at %}
+          <span>{{ preview.expires_at.strftime("%Y-%m-%d %H:%M:%S UTC") }}</span>
+          {% else %}
+          <span class="muted">No expiry</span>
+          {% endif %}
+        </td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2 style="margin:1.5rem 0 0.5rem; font-size:1.05rem;">All arguments</h2>
+  {% if preview.args_items %}
+  <table>
+    <thead>
+      <tr>
+        <th style="width:180px;">Argument</th>
+        <th>Value</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for key, value in preview.args_items %}
+      <tr>
+        <td><code>{{ key }}</code></td>
+        <td><pre style="margin:0; white-space:pre-wrap; word-break:break-word;">{{ value }}</pre></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No arguments provided.</p>
+  {% endif %}
+
+  <h3 style="margin:1.25rem 0 0.5rem; font-size:0.95rem;">Raw canonical JSON</h3>
+  <pre style="white-space:pre-wrap; word-break:break-word;">{{ preview.args_pretty }}</pre>
+
+  {% if preview.result_pretty %}
+  <h2 style="margin:1.5rem 0 0.5rem; font-size:1.05rem;">Execution result</h2>
+  <pre style="white-space:pre-wrap; word-break:break-word;">{{ preview.result_pretty }}</pre>
+  {% endif %}
+</div>
+{% endblock %}

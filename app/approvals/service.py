@@ -59,6 +59,23 @@ class PendingRequestItem(BaseModel):
     expires_at: datetime | None = None
 
 
+class RequestPreview(BaseModel):
+    """Full request details shown on the human approval preview page."""
+
+    request_id: UUID
+    tool: str
+    args: dict[str, Any]
+    args_items: list[tuple[str, str]]
+    args_pretty: str
+    args_hash: str
+    decision: str
+    state: RequestState
+    policy_version: int
+    expires_at: datetime | None = None
+    result: dict[str, Any] | None = None
+    result_pretty: str | None = None
+
+
 def _ensure_utc(value: datetime) -> datetime:
     """Normalize naive or offset datetimes to timezone-aware UTC."""
     if value.tzinfo is None:
@@ -171,6 +188,39 @@ def submit_request(
         )
 
 
+def _format_json_pretty(data: dict[str, Any]) -> str:
+    return json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False)
+
+
+def _format_arg_value(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False)
+
+
+def _load_owned_request(
+    session: Session,
+    user_id: UUID,
+    request_id: UUID,
+    current_time: datetime,
+) -> ToolRequest:
+    request_row = session.scalar(
+        select(ToolRequest).where(
+            ToolRequest.id == request_id,
+            ToolRequest.user_id == user_id,
+        )
+    )
+    if request_row is None:
+        raise RequestNotFoundError(f"Tool request {request_id} not found")
+
+    expires_at = _ensure_utc(request_row.expires_at) if request_row.expires_at else None
+    if request_row.state == "pending" and expires_at is not None and expires_at <= current_time:
+        request_row.state = transition_state("pending", "expired")
+        session.commit()
+        session.refresh(request_row)
+    return request_row
+
+
 def get_status(
     user_id: UUID,
     request_id: UUID,
@@ -182,20 +232,8 @@ def get_status(
     current_time = _ensure_utc(now or datetime.now(UTC))
 
     with _session_scope(db) as session:
-        request_row = session.scalar(
-            select(ToolRequest).where(
-                ToolRequest.id == request_id,
-                ToolRequest.user_id == user_id,
-            )
-        )
-        if request_row is None:
-            raise RequestNotFoundError(f"Tool request {request_id} not found")
-
+        request_row = _load_owned_request(session, user_id, request_id, current_time)
         expires_at = _ensure_utc(request_row.expires_at) if request_row.expires_at else None
-        if request_row.state == "pending" and expires_at is not None and expires_at <= current_time:
-            request_row.state = transition_state("pending", "expired")
-            session.commit()
-            session.refresh(request_row)
 
         return RequestStatus(
             request_id=request_row.id,
@@ -204,6 +242,37 @@ def get_status(
             decision=request_row.decision,
             expires_at=expires_at,
             result=request_row.result_json,
+        )
+
+
+def get_request_preview(
+    user_id: UUID,
+    request_id: UUID,
+    *,
+    db: Session | None = None,
+    now: datetime | None = None,
+) -> RequestPreview:
+    """Fetch full request details and formatted arguments for the owner's preview page."""
+    current_time = _ensure_utc(now or datetime.now(UTC))
+
+    with _session_scope(db) as session:
+        row = _load_owned_request(session, user_id, request_id, current_time)
+        expires_at = _ensure_utc(row.expires_at) if row.expires_at else None
+        args_items = [(str(k), _format_arg_value(v)) for k, v in sorted(row.args_json.items())]
+
+        return RequestPreview(
+            request_id=row.id,
+            tool=row.tool,
+            args=row.args_json,
+            args_items=args_items,
+            args_pretty=_format_json_pretty(row.args_json),
+            args_hash=row.args_hash,
+            decision=row.decision,
+            state=cast(RequestState, row.state),
+            policy_version=row.policy_version,
+            expires_at=expires_at,
+            result=row.result_json,
+            result_pretty=_format_json_pretty(row.result_json) if row.result_json is not None else None,
         )
 
 
@@ -239,7 +308,7 @@ def list_pending_requests(
                     request_id=row.id,
                     tool=row.tool,
                     args=row.args_json,
-                    args_pretty=json.dumps(row.args_json, indent=2, sort_keys=True, ensure_ascii=False),
+                    args_pretty=_format_json_pretty(row.args_json),
                     state=cast(RequestState, row.state),
                     policy_version=row.policy_version,
                     expires_at=exp,
