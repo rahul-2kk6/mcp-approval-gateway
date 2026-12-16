@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Pending Approvals · MCP Approval Gateway{% endblock %}
+{% block content %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; margin-bottom:1rem;">
+    <h1 style="margin:0;">Pending approvals</h1>
+    <span class="muted">{{ requests|length }} waiting</span>
+  </div>
+
+  {% if requests %}
+  <table>
+    <thead>
+      <tr>
+        <th>Tool</th>
+        <th>Arguments</th>
+        <th>Expires</th>
+        <th>Action</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in requests %}
+      <tr>
+        <td>
+          <strong><code>{{ item.tool }}</code></strong><br />
+          <span class="badge">{{ item.state }}</span><br />
+          <small class="muted"><code>{{ item.request_id }}</code></small>
+        </td>
+        <td>
+          <pre>{{ item.args_pretty }}</pre>
+        </td>
+        <td>
+          {% if item.expires_at %}
+          <span>{{ item.expires_at.strftime("%Y-%m-%d %H:%M UTC") }}</span>
+          {% else %}
+          <span class="muted">No expiry</span>
+          {% endif %}
+        </td>
+        <td>
+          <a class="btn" href="/approvals/{{ item.request_id }}">Review</a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted" style="margin-bottom:0;">
+    No pending requests for <strong>{{ user.github_id }}</strong>.
+  </p>
+  {% endif %}
+</div>
+{% endblock %}
