@@ -184,7 +184,23 @@ class HttpxGitHubAdapter:
         return _normalize_issue(item, include_body=True)
 
     def find_by_marker(self, repo: str, marker: str) -> dict[str, Any] | None:
-        raise NotImplementedError("github find_by_marker not implemented yet")
+        """Find a created GitHub issue by its embedded gateway-request marker."""
+        _validate_repo(repo)
+        if not marker or not marker.strip():
+            raise GitHubAdapterError("Request marker must be non-empty")
+
+        needle = f"<!-- gateway-request:{marker.strip()} -->"
+        items = self._request_json(
+            "GET",
+            f"/repos/{repo}/issues",
+            params={"state": "all", "per_page": 50},
+        )
+        for item in items:
+            if "pull_request" in item:
+                continue
+            if needle in (item.get("body") or ""):
+                return _normalize_issue(item, include_body=True)
+        return None
 
 
 class StubGitHubAdapter:
