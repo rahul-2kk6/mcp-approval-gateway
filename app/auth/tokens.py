@@ -3,14 +3,15 @@ import hashlib
 import hmac
 import secrets
 from collections.abc import Callable
-from functools import lru_cache
+from contextlib import contextmanager
+from uuid import uuid4
 
-from sqlalchemy import create_engine, select
-from sqlalchemy.engine import Engine
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import settings
+from app.audit.logger import record
 from app.db.models import User
+from app.db.session import SessionLocal
 
 _current_user: contextvars.ContextVar[User | None] = contextvars.ContextVar(
     "current_agent_user",
@@ -41,15 +42,19 @@ def extract_bearer_token(authorization: str | None) -> str | None:
     return token or None
 
 
-@lru_cache(maxsize=1)
-def _get_engine() -> Engine:
-    return create_engine(settings.database_url, pool_pre_ping=True)
+@contextmanager
+def _session_scope(db: Session | None):
+    if db is not None:
+        yield db
+        return
+    with SessionLocal() as session:
+        yield session
 
 
-def verify_token_in_db(raw_token: str) -> User | None:
+def verify_token_in_db(raw_token: str, *, db: Session | None = None) -> User | None:
     """Look up a user by SHA-256 token hash in PostgreSQL."""
     token_hash = hash_token(raw_token)
-    with Session(_get_engine()) as session:
+    with _session_scope(db) as session:
         user = session.scalar(select(User).where(User.agent_token_hash == token_hash))
         if user is None or user.agent_token_hash is None:
             return None
@@ -57,6 +62,44 @@ def verify_token_in_db(raw_token: str) -> User | None:
             return None
         session.expunge(user)
         return user
+
+
+def create_agent_token(github_login: str, *, db: Session | None = None) -> str:
+    """Create or rotate an agent token for github_login and return the raw token once."""
+    login = github_login.strip()
+    if not login:
+        raise ValueError("github_login must be non-empty")
+
+    raw_token = generate_token()
+    token_hash = hash_token(raw_token)
+
+    with _session_scope(db) as session:
+        user = session.scalar(select(User).where(User.github_id == login))
+        if user is None:
+            user = User(id=uuid4(), github_id=login, agent_token_hash=token_hash)
+            session.add(user)
+        else:
+            user.agent_token_hash = token_hash
+        session.commit()
+
+    record(actor=login, event="token_created", details={"github_id": login})
+    return raw_token
+
+
+def revoke_agent_token(github_login: str, *, db: Session | None = None) -> None:
+    """Revoke the active agent token for github_login."""
+    login = github_login.strip()
+    if not login:
+        raise ValueError("github_login must be non-empty")
+
+    with _session_scope(db) as session:
+        user = session.scalar(select(User).where(User.github_id == login))
+        if user is None:
+            raise LookupError(f"User '{login}' not found")
+        user.agent_token_hash = None
+        session.commit()
+
+    record(actor=login, event="token_revoked", details={"github_id": login})
 
 
 def set_current_user(user: User | None) -> contextvars.Token[User | None]:
