@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Audit Log · MCP Approval Gateway{% endblock %}
+{% block content %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap; margin-bottom:1rem;">
+    <div>
+      <h1 style="margin:0 0 0.2rem;">Audit history</h1>
+      <span class="muted">Showing redacted events for <strong>{{ user.github_id }}</strong></span>
+    </div>
+    <form method="get" action="/audit" style="display:flex; gap:0.5rem; margin:0;">
+      <input
+        type="search"
+        name="q"
+        value="{{ query }}"
+        placeholder="Filter events, tools, IDs..."
+        style="padding:0.45rem 0.65rem; border:1px solid var(--border); border-radius:6px; font-size:0.9rem;"
+      />
+      <button type="submit" class="btn">Search</button>
+      {% if query %}
+      <a class="btn btn-secondary" href="/audit">Clear</a>
+      {% endif %}
+    </form>
+  </div>
+
+  {% if events %}
+  <table>
+    <thead>
+      <tr>
+        <th>Seq</th>
+        <th>Time (UTC)</th>
+        <th>Event</th>
+        <th>Details (redacted)</th>
+        <th>Hash</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in events %}
+      <tr>
+        <td><code>#{{ item.seq }}</code></td>
+        <td style="white-space:nowrap;">{{ item.at.strftime("%Y-%m-%d %H:%M:%S") }}</td>
+        <td>
+          <strong><code>{{ item.event }}</code></strong><br />
+          <small class="muted">actor: <code>{{ item.actor }}</code></small>
+          {% if item.request_id %}
+          <br /><small class="muted">req: <a href="/approvals/{{ item.request_id }}"><code>{{ item.request_id }}</code></a></small>
+          {% endif %}
+        </td>
+        <td>
+          <pre style="margin:0; white-space:pre-wrap; word-break:break-word;">{{ item.details_pretty }}</pre>
+        </td>
+        <td><code>{{ item.hash_prefix }}…</code></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted" style="margin-bottom:0;">
+    {% if query %}
+    No audit events matched <code>{{ query }}</code>.
+    {% else %}
+    No audit events recorded yet for <strong>{{ user.github_id }}</strong>.
+    {% endif %}
+  </p>
+  {% endif %}
+</div>
+{% endblock %}
