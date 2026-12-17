@@ -6,6 +6,13 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  worker:
+    build: .
+    command: ["python", "-m", "app.execution.worker"]
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
   db:
     image: postgres:17
     environment:

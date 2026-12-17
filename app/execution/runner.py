@@ -2,6 +2,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
+
 from app.approvals.service import RequestState
 from app.approvals.state_machine import transition_state
 from app.execution.adapters.base import GitHubAdapter, SQLAdapter
@@ -62,6 +64,18 @@ def dispatch_to_adapter(
     raise UnknownToolError(f"Unsupported tool for downstream execution: '{tool}'")
 
 
+def _is_timeout_error(exc: BaseException) -> bool:
+    """Return True when exc or its cause chain indicates a downstream timeout."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, (TimeoutError, httpx.TimeoutException)):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def execute_with_state_machine(
     current_state: RequestState,
     tool: str,
@@ -80,12 +94,17 @@ def execute_with_state_machine(
             sql=sql,
             request_marker=request_marker,
         )
-    except (TimeoutError, UnknownOutcomeError) as exc:
+    except UnknownOutcomeError as exc:
         return ExecutionOutcome(
             state=transition_state(state, "unknown"),
             error=str(exc) or exc.__class__.__name__,
         )
-    except Exception as exc:  # noqa: BLE001 - transition executing -> failed on any adapter error
+    except Exception as exc:  # noqa: BLE001 - transition executing -> unknown/failed on adapter error
+        if _is_timeout_error(exc):
+            return ExecutionOutcome(
+                state=transition_state(state, "unknown"),
+                error=str(exc) or exc.__class__.__name__,
+            )
         return ExecutionOutcome(
             state=transition_state(state, "failed"),
             error=str(exc) or exc.__class__.__name__,
