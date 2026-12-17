@@ -89,11 +89,14 @@ class RequestPreview(BaseModel):
     result_pretty: str | None = None
 
 
-def _ensure_utc(value: datetime) -> datetime:
+def ensure_utc(value: datetime) -> datetime:
     """Normalize naive or offset datetimes to timezone-aware UTC."""
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value.astimezone(UTC)
+
+
+_ensure_utc = ensure_utc
 
 
 def compute_args_hash(user_id: UUID, tool: str, args: dict[str, Any]) -> str:
