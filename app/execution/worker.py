@@ -94,6 +94,7 @@ def _finalize_request(
         event=f"request_{row.state}",
         details={"tool": row.tool, "error": outcome.error},
         request_id=row.id,
+        db=session,
     )
 
 
@@ -196,6 +197,7 @@ def expire_stale_pending(
                 event="request_expired",
                 details={"tool": row.tool},
                 request_id=row.id,
+                db=session,
             )
 
     return expired_count
@@ -235,6 +237,7 @@ def recover_stale_executing(
                 event="request_recovered_unknown",
                 details={"tool": row.tool},
                 request_id=row.id,
+                db=session,
             )
 
     return recovered_count
@@ -307,6 +310,7 @@ def reconcile_unknown_requests(
                 event=f"request_{outcome.state}",
                 details={"tool": row.tool, "reconciled": True, "error": outcome.error},
                 request_id=row.id,
+                db=session,
             )
 
     return reconciled_count

@@ -166,7 +166,12 @@ def auth_callback(
         db.commit()
         db.refresh(user)
 
-    record(actor=user.github_id, event="user_logged_in", details={"github_id": user.github_id})
+    record(
+        actor=user.github_id,
+        event="user_logged_in",
+        details={"github_id": user.github_id},
+        db=db,
+    )
 
     response = RedirectResponse(url="/approvals", status_code=status.HTTP_303_SEE_OTHER)
     set_session_cookie(response, user)
@@ -177,11 +182,17 @@ def auth_callback(
 @router.post("/auth/logout")
 def auth_logout(
     session_info: OptionalHumanSession,
+    db: DbSession,
 ):
     """End the current human session."""
     if session_info is not None:
         user, _ = session_info
-        record(actor=user.github_id, event="user_logged_out", details={"github_id": user.github_id})
+        record(
+            actor=user.github_id,
+            event="user_logged_out",
+            details={"github_id": user.github_id},
+            db=db,
+        )
 
     response = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
     clear_session_cookie(response)

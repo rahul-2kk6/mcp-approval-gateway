@@ -10,7 +10,7 @@ from app.approvals.service import (
     get_status,
     submit_request,
 )
-from app.audit.logger import record
+from app.audit.logger import record, verify_audit_chain
 from app.config import settings
 from app.db.base import Base
 from app.db.models import Approval, AuditEvent, ToolRequest, User
@@ -63,8 +63,16 @@ def test_approval_service_contract_returns_submit_and_status(tmp_path):
     engine.dispose()
 
 
-def test_audit_stub_is_noop():
-    assert record(actor="agent-1", event="tool_called", details={"tool": "ping"}) is None
+def test_audit_record_persists_and_chains(tmp_path):
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'audit_contract.db'}")
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        assert record(actor="agent-1", event="tool_called", details={"tool": "ping"}, db=db) is None
+        result = verify_audit_chain(db)
+        assert result.ok is True
+        assert result.event_count == 1
+    engine.dispose()
 
 
 def test_adapter_stubs_raise_not_implemented():
