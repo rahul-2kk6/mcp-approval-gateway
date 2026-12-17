@@ -195,6 +195,7 @@ def submit_request(
             event=f"request_{initial_state}",
             details={"tool": tool, "decision": policy_result.decision},
             request_id=request_row.id,
+            db=session,
         )
         return SubmitResult(
             request_id=request_row.id,
@@ -399,6 +400,7 @@ def decide_request(
             event=f"request_{target_state}",
             details={"tool": row.tool, "args_hash": row.args_hash},
             request_id=row.id,
+            db=session,
         )
         return RequestStatus(
             request_id=row.id,
