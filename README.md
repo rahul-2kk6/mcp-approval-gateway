@@ -204,7 +204,9 @@ stateDiagram-v2
 │   ├── integration/
 │   └── attacks/
 ├── eval/               # labelled tool calls and scoring script
+├── Caddyfile           # reverse proxy config for HTTPS deployment
 ├── docker-compose.yml
+├── docker-compose.prod.yml
 ├── Dockerfile
 ├── .env.example
 └── README.md
@@ -212,43 +214,64 @@ stateDiagram-v2
 
 ## Getting started
 
-**Prerequisites:** Docker with Compose, a GitHub account, a test repository, and an MCP client that can send a custom `Authorization` header.
+**Prerequisites:** Docker with Compose, a GitHub account, a private test repository (for example `<your-login>/gateway-sandbox`), and an MCP client that can send an `Authorization: Bearer <token>` header.
 
-1. **Create a GitHub OAuth app** (used for approver sign-in). Set the callback URL to `http://localhost:8000/auth/callback`.
-2. **Create a fine-grained GitHub token** (used by the adapter) limited to the test repository, with Issues read and write.
-3. **Configure and start:**
+1. **Create a GitHub OAuth app** (used for approver sign-in in the browser):
+   - Homepage URL: `http://localhost:8000`
+   - Authorization callback / Redirect URI: `http://localhost:8000/auth/callback`
+2. **Create a fine-grained GitHub personal access token** (used by the GitHub adapter) limited to your test repository with **Issues: Read and write** permission.
+3. **Allow your test repository in policy** by adding `<your-login>/gateway-sandbox` to `repo_in` in `app/policy/rules.yaml`.
+4. **Configure environment variables** from a clean clone:
 
 ```bash
 git clone <your-repo-url>
 cd mcp-approval-gateway
-cp .env.example .env        # then fill in the values
+cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
+```
+
+Generate a random `SESSION_SECRET` (for example with `python -c "import secrets; print(secrets.token_urlsafe(32))"`), then fill in `GITHUB_TOKEN`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, and `SESSION_SECRET` in `.env`. (`DEMO_DB_READ_URL` and `DEMO_DB_WRITE_URL` can be left blank unless you are also testing `db_query` / `db_execute`.)
+
+5. **Build, start, and migrate the database:**
+
+```bash
 docker compose up --build -d
 docker compose exec app alembic upgrade head
 ```
 
-4. Open `http://localhost:8000` and sign in with GitHub.
-5. **Create an agent token** (shown once):
+Confirm the server is healthy at `http://localhost:8000/healthz` (`{"status": "ok"}`).
+
+6. **Sign in once with GitHub** at `http://localhost:8000` so your user record is created in Postgres.
+7. **Create an agent token** (shown once):
 
 ```bash
 docker compose exec app python -m app.cli create-token --user <github-login>
 ```
 
-6. **Connect your MCP client** to `http://localhost:8000/mcp` with the header `Authorization: Bearer <agent-token>`. The configuration format depends on the client.
-7. **Try it:** ask the agent to create an issue in the test repository, approve it in the browser, then ask the agent for the status.
+*(To invalidate a token later, run `docker compose exec app python -m app.cli revoke-token --user <github-login>`.)*
+
+8. **Optional — set up demo SQL roles** if you want to test `db_query` and `db_execute`: create a separate demo database/schema on Postgres, apply the least-privilege roles in `app/db/demo_roles.sql`, and set `DEMO_DB_READ_URL` and `DEMO_DB_WRITE_URL` in `.env`, then run `docker compose up -d`.
+9. **Connect your MCP client** to `http://localhost:8000/mcp` with the header `Authorization: Bearer <agent-token>`.
+10. **Try the end-to-end flow:** ask the agent to create an issue in your test repository, open `http://localhost:8000/approvals` to approve it, ask the agent for the status via `get_request_status`, inspect `http://localhost:8000/audit`, and verify the audit hash chain:
+
+```bash
+docker compose exec app python -m app.cli verify-audit
+```
 
 ## Configuration
 
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Gateway database |
-| `DEMO_DB_READ_URL` | Read-only role on the demo database |
-| `DEMO_DB_WRITE_URL` | Limited write role on the demo database |
-| `GITHUB_TOKEN` | Token used by the GitHub adapter |
-| `GITHUB_OAUTH_CLIENT_ID` | Approver sign-in |
-| `GITHUB_OAUTH_CLIENT_SECRET` | Approver sign-in |
-| `SESSION_SECRET` | Signs session cookies |
-| `BASE_URL` | Used to build approval links |
-| `POLICY_PATH` | Defaults to `app/policy/rules.yaml` |
+| `DEMO_DB_READ_URL` | Read-only role on the demo database (optional unless using `db_query`) |
+| `DEMO_DB_WRITE_URL` | Limited write role on the demo database (optional unless using `db_execute`) |
+| `GITHUB_TOKEN` | Fine-grained token used by the GitHub adapter |
+| `GITHUB_OAUTH_CLIENT_ID` | GitHub OAuth app client ID for approver sign-in |
+| `GITHUB_OAUTH_CLIENT_SECRET` | GitHub OAuth app client secret for approver sign-in |
+| `SESSION_SECRET` | Random secret used to sign session cookies |
+| `BASE_URL` | Public origin (`http://localhost:8000` locally, `https://...` when deployed) used for approval links, OAuth callback URLs, and MCP host allowlisting |
+| `ALLOWED_HOSTS` | Optional comma-separated extra hostnames (`host` or `host:port`) accepted by `/mcp` transport security |
+| `DOMAIN` | Hostname used by `Caddyfile` / `docker-compose.prod.yml` for automatic TLS certificates |
+| `POLICY_PATH` | Path to policy YAML (defaults to `app/policy/rules.yaml`) |
 
 Never commit `.env`.
 
@@ -411,7 +434,7 @@ Label the calls before tuning the rules.
 
 ```mermaid
 flowchart LR
-    C["Agent and browser"] -->|HTTPS| P[Reverse proxy]
+    C["Agent and browser"] -->|HTTPS| P["Reverse proxy (Caddy or tunnel)"]
     subgraph Host["Docker Compose host"]
         P --> A[app container]
         W[worker container]
@@ -423,7 +446,18 @@ flowchart LR
     A --> G
 ```
 
-Use separate databases and roles on the Postgres server, set `BASE_URL` to the public HTTPS address, update the OAuth callback URL, and back up the gateway database.
+The repository includes `Caddyfile` and `docker-compose.prod.yml` for HTTPS reverse-proxy deployment:
+
+- **With a domain (Caddy + Let's Encrypt):** set `BASE_URL=https://<your-domain>` in `.env`, update the GitHub OAuth app callback/redirect URI to `https://<your-domain>/auth/callback`, and start the production stack (which keeps `app` internal behind Caddy on ports `80`/`443`):
+
+```bash
+DOMAIN=<your-domain> docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build -d
+docker compose exec app alembic upgrade head
+```
+
+- **Without a domain (free demo HTTPS tunnel):** run `docker compose up --build -d` locally, start a Cloudflare quick tunnel (`cloudflared tunnel --url http://localhost:8000`), set `BASE_URL` in `.env` to the generated `https://*.trycloudflare.com` URL, run `docker compose up -d`, and set the GitHub OAuth callback/redirect URI to `<BASE_URL>/auth/callback`.
+
+When `BASE_URL` starts with `https://`, the app sets `Strict-Transport-Security`, trusts proxy `X-Forwarded-*` headers (`--proxy-headers --forwarded-allow-ips *`), sets secure session cookies, and automatically allows the `BASE_URL` host in `/mcp` transport security (add extra hostnames via `ALLOWED_HOSTS` if needed). Keep separate databases and roles for gateway vs. demo data and back up the Postgres volume regularly.
 
 ## Troubleshooting
 
