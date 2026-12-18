@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     github_oauth_client_secret: str = ""
     session_secret: str = "dev-insecure-session-secret"
     base_url: str = "http://localhost:8000"
+    allowed_hosts: str = ""
     policy_path: str = "app/policy/rules.yaml"
 
 
