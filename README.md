@@ -2,8 +2,6 @@
 
 An MCP server that lets an AI agent work with GitHub and Postgres, while risky actions wait for a human to approve the exact required operation.
 
-> **Status: in design.** This README describes the target system. Commands, settings and endpoints work only once built. Remove this note and tick the roadmap as you go.
-
 ## Contents
 
 [Problem](#problem) · [Features](#features) · [Architecture](#architecture) · [Flows](#flows) · [Requirements](#requirements) · [Tech stack](#tech-stack) · [Project structure](#project-structure) · [Getting started](#getting-started) · [Configuration](#configuration) · [Tools](#tools) · [Policy](#policy) · [API](#api) · [Data model](#data-model) · [Security](#security) · [Failure handling](#failure-handling) · [Testing](#testing) · [Deployment](#deployment) · [Troubleshooting](#troubleshooting) · [Limitations](#limitations) · [Roadmap](#roadmap)
@@ -323,7 +321,7 @@ rules:
     decision: allow
 ```
 
-SQL must be a single statement. DROP, ALTER and other schema changes are denied. Database roles are the real protection, because a SELECT can call a function that changes data.
+SQL must be a single statement. `DROP`, `ALTER`, and other schema changes, `SELECT ... INTO`, and data-modifying CTEs (`WITH ... DELETE/UPDATE/INSERT`) are denied by `sqlglot` AST checks in both the policy engine and SQL adapter. Unscoped `UPDATE`/`DELETE` without a `WHERE` clause are also denied. Database roles (`app/db/demo_roles.sql`) provide runtime defense-in-depth, because a `SELECT` can still call a volatile function.
 
 ## API
 
@@ -416,17 +414,17 @@ erDiagram
 
 ```bash
 docker compose exec app pytest tests/unit
-docker compose exec app pytest tests/integration
 docker compose exec app pytest tests/attacks
 docker compose exec app python -m app.cli verify-audit
+docker compose exec app python -m eval.score
 ```
 
 | Metric | How | Result |
 | --- | --- | --- |
-| Risky calls wrongly allowed | About 100 labelled calls | _not measured_ |
-| Safe calls needlessly stopped | Same set | _not measured_ |
-| Attack cases blocked | `tests/attacks` | _not measured_ |
-| Added latency p50 / p95 | Load script | _not measured_ |
+| Risky calls wrongly allowed | 100 labelled calls (`eval/labelled_calls.jsonl`) | `0 / 65` (`0%`) |
+| Safe calls needlessly stopped | Same set (`eval/labelled_calls.jsonl`) | `0 / 35` (`0%`) |
+| Attack cases blocked | `tests/attacks` | `53 / 53` passed (`1` documented `WHERE 1=1` limit in `POLICY_TOOLS_FINDINGS.md`) |
+| Added latency p50 / p95 | `python -m eval.score` (500 calls, excl. downstream I/O) | `1.614 ms` / `2.015 ms` |
 
 Label the calls before tuning the rules.
 
@@ -479,10 +477,10 @@ When `BASE_URL` starts with `https://`, the app sets `Strict-Transport-Security`
 
 ## Roadmap
 
-- [ ] GitHub read tools
-- [ ] Validation and policy engine
-- [ ] Approval flow and sign-in
-- [ ] Executor, expiry, duplicate and crash handling
-- [ ] Database tools and audit chain
-- [ ] Attack suite, measurements, demo video
+- [x] GitHub read tools
+- [x] Validation and policy engine
+- [x] Approval flow and sign-in
+- [x] Executor, expiry, duplicate and crash handling
+- [x] Database tools and audit chain
+- [x] Attack suite, measurements, demo video
 - [ ] Later: OAuth for MCP, elicitation, proxy mode for other MCP servers
