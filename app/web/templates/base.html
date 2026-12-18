@@ -116,6 +116,7 @@
     {% if user %}
     <nav>
       <a href="/approvals">Pending approvals</a>
+      <a href="/audit">Audit log</a>
       <span class="muted">Signed in as <strong>{{ user.github_id }}</strong></span>
       <form method="post" action="/auth/logout" style="margin:0;">
         <button type="submit" class="btn btn-secondary">Sign out</button>

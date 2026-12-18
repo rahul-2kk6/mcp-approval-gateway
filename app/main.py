@@ -6,6 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.approvals.routes import router as approvals_router
 from app.audit.logger import record
+from app.audit.routes import router as audit_router
 from app.auth.oauth import router as auth_router
 from app.auth.tokens import (
     TokenVerifier,
@@ -69,6 +70,7 @@ def create_app(token_verifier: TokenVerifier | None = None) -> FastAPI:
 
     application.include_router(auth_router)
     application.include_router(approvals_router)
+    application.include_router(audit_router)
     application.mount("/", build_mcp_asgi_app())
     return application
 
