@@ -86,6 +86,16 @@ def github_list_issues(
         "github_list_issues",
         {"repo": repo, "state": state, "limit": limit},
     )
+    policy = evaluate("github_list_issues", validated)
+    actor = _current_actor()
+    if policy.decision == "deny":
+        record(
+            actor=actor,
+            event="tool_denied",
+            details={"tool": "github_list_issues", "reason": policy.reason, **validated},
+        )
+        raise ToolDeniedError(policy.reason)
+
     adapter = get_github_adapter()
     issues = adapter.list_issues(
         repo=validated["repo"],
@@ -93,7 +103,7 @@ def github_list_issues(
         limit=validated["limit"],
     )
     record(
-        actor=_current_actor(),
+        actor=actor,
         event="tool_executed",
         details={"tool": "github_list_issues", **validated},
     )
@@ -104,10 +114,20 @@ def github_list_issues(
 def github_get_issue(repo: str, number: int) -> dict[str, Any]:
     """Get details for a single GitHub issue."""
     validated = validate_tool_args("github_get_issue", {"repo": repo, "number": number})
+    policy = evaluate("github_get_issue", validated)
+    actor = _current_actor()
+    if policy.decision == "deny":
+        record(
+            actor=actor,
+            event="tool_denied",
+            details={"tool": "github_get_issue", "reason": policy.reason, **validated},
+        )
+        raise ToolDeniedError(policy.reason)
+
     adapter = get_github_adapter()
     issue = adapter.get_issue(repo=validated["repo"], number=validated["number"])
     record(
-        actor=_current_actor(),
+        actor=actor,
         event="tool_executed",
         details={"tool": "github_get_issue", **validated},
     )

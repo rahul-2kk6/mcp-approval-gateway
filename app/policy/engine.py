@@ -91,6 +91,12 @@ def _matches_sql(args: dict[str, Any], cond: RuleCondition) -> bool:
     if kind is None or (cond.statement_in is not None and kind not in cond.statement_in):
         return False
 
+    if kind == "select":
+        if stmt.args.get("into") is not None:
+            return False
+        if stmt.find(exp.Insert, exp.Update, exp.Delete, exp.Drop, exp.Alter, exp.Create, exp.Command):
+            return False
+
     if cond.has_where_if_mutating and kind in {"update", "delete"}:
         return stmt.args.get("where") is not None
 

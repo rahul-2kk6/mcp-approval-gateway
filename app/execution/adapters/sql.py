@@ -35,6 +35,9 @@ def parse_single_select(sql: str) -> str:
     if stmt.args.get("into") is not None:
         raise SQLAdapterError("SELECT INTO is not allowed in db_query")
 
+    if stmt.find(exp.Insert, exp.Update, exp.Delete, exp.Drop, exp.Alter, exp.Create, exp.Command):
+        raise SQLAdapterError("Data-modifying or DDL clauses are not allowed in db_query")
+
     return stmt.sql(dialect="postgres")
 
 

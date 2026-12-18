@@ -189,7 +189,7 @@ def test_attack_find_by_marker_ignores_spoofed_pull_requests():
 
 
 def test_finding_github_read_tools_skip_policy_evaluation(monkeypatch):
-    """Finding 1: github_list_issues and github_get_issue do not call policy.evaluate()."""
+    """Fixed F-1: github_list_issues and github_get_issue enforce policy.evaluate()."""
     called_repos: list[str] = []
 
     class RecordingAdapter:
@@ -205,29 +205,30 @@ def test_finding_github_read_tools_skip_policy_evaluation(monkeypatch):
     user = User(id=uuid4(), github_id="attacker", agent_token_hash="h")
     ctx = set_current_user(user)
     try:
-        # Policy denies unlisted/private-repo, yet read tools still reach the adapter.
-        assert evaluate("github_list_issues", {"repo": "unlisted/private-repo"}).decision == "deny"
-        tools_github.github_list_issues(repo="unlisted/private-repo")
-        tools_github.github_get_issue(repo="unlisted/private-repo", number=1)
+        with pytest.raises(tools_github.ToolDeniedError):
+            tools_github.github_list_issues(repo="unlisted/private-repo")
+        with pytest.raises(tools_github.ToolDeniedError):
+            tools_github.github_get_issue(repo="unlisted/private-repo", number=1)
     finally:
         reset_current_user(ctx)
 
-    assert called_repos == ["unlisted/private-repo", "unlisted/private-repo"]
+    assert called_repos == []
 
 
 def test_finding_select_into_allowed_by_policy_but_blocked_by_adapter():
-    """Finding 2: policy allows SELECT INTO, relying on parse_single_select to block it."""
+    """Fixed F-2: SELECT INTO is denied by both policy.evaluate() and parse_single_select()."""
     sql = "SELECT * INTO evil_table FROM items"
-    assert evaluate("db_query", {"sql": sql}).decision == "allow"
+    assert evaluate("db_query", {"sql": sql}).decision == "deny"
     with pytest.raises(SQLAdapterError, match="SELECT INTO"):
         parse_single_select(sql)
 
 
 def test_finding_write_cte_and_tautology_where_known_parser_limits():
-    """Findings 3 & 4: write-CTEs and WHERE 1=1 pass AST checks and rely on DB roles/review."""
+    """Fixed F-3 (write-CTEs blocked) & F-4 (WHERE 1=1 stays ask for human review)."""
     cte_sql = "WITH d AS (DELETE FROM items RETURNING *) SELECT * FROM d"
-    assert evaluate("db_query", {"sql": cte_sql}).decision == "allow"
-    assert "DELETE FROM items" in parse_single_select(cte_sql)
+    assert evaluate("db_query", {"sql": cte_sql}).decision == "deny"
+    with pytest.raises(SQLAdapterError, match="Data-modifying"):
+        parse_single_select(cte_sql)
 
     tautology_sql = "DELETE FROM items WHERE 1=1"
     assert evaluate("db_execute", {"sql": tautology_sql}).decision == "ask"
