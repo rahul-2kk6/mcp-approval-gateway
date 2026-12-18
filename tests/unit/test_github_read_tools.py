@@ -118,14 +118,22 @@ def test_mcp_github_read_tools_registered_and_audited(monkeypatch):
     user = User(id=uuid4(), github_id="tester-a", agent_token_hash="h")
     token = set_current_user(user)
     try:
-        listed = tools_github.github_list_issues(repo="you/demo", state="open", limit=5)
-        fetched = tools_github.github_get_issue(repo="you/demo", number=7)
+        listed = tools_github.github_list_issues(repo="example/gateway-sandbox", state="open", limit=5)
+        fetched = tools_github.github_get_issue(repo="example/gateway-sandbox", number=7)
     finally:
         reset_current_user(token)
 
-    assert listed == [{"number": 7, "title": "Issue in you/demo", "state": "open"}]
+    assert listed == [{"number": 7, "title": "Issue in example/gateway-sandbox", "state": "open"}]
     assert fetched["number"] == 7
     assert events == [
-        ("tester-a", "tool_executed", {"tool": "github_list_issues", "repo": "you/demo", "state": "open", "limit": 5}),
-        ("tester-a", "tool_executed", {"tool": "github_get_issue", "repo": "you/demo", "number": 7}),
+        (
+            "tester-a",
+            "tool_executed",
+            {"tool": "github_list_issues", "repo": "example/gateway-sandbox", "state": "open", "limit": 5},
+        ),
+        (
+            "tester-a",
+            "tool_executed",
+            {"tool": "github_get_issue", "repo": "example/gateway-sandbox", "number": 7},
+        ),
     ]
