@@ -38,6 +38,29 @@ def parse_single_select(sql: str) -> str:
     return stmt.sql(dialect="postgres")
 
 
+def parse_single_mutation(sql: str) -> str:
+    """Parse sqlglot AST and ensure a single INSERT/UPDATE/DELETE (with WHERE on UPDATE/DELETE)."""
+    if not sql or not sql.strip():
+        raise SQLAdapterError("SQL statement must be non-empty")
+
+    try:
+        statements = [s for s in sqlglot.parse(sql, read="postgres") if s is not None]
+    except SqlglotError as exc:
+        raise SQLAdapterError(f"Invalid SQL syntax: {exc}") from exc
+
+    if len(statements) != 1:
+        raise SQLAdapterError("Stacked or multiple SQL statements are not allowed")
+
+    stmt = statements[0]
+    if not isinstance(stmt, (exp.Insert, exp.Update, exp.Delete)):
+        raise SQLAdapterError("Only single INSERT, UPDATE, or DELETE statements are allowed")
+
+    if isinstance(stmt, (exp.Update, exp.Delete)) and stmt.args.get("where") is None:
+        raise SQLAdapterError("UPDATE and DELETE statements must include a WHERE clause")
+
+    return stmt.sql(dialect="postgres")
+
+
 class PsycopgSQLAdapter:
     """PostgreSQL adapter enforcing read-only queries, row limits, and timeouts."""
 
@@ -76,7 +99,23 @@ class PsycopgSQLAdapter:
             raise SQLAdapterError(f"SQL query failed: {exc}") from exc
 
     def execute(self, sql: str) -> dict[str, Any]:
-        raise NotImplementedError("sql execute not implemented yet")
+        """Execute a single validated INSERT/UPDATE/DELETE using the write role."""
+        normalized_sql = parse_single_mutation(sql)
+        if not self._write_url:
+            raise SQLAdapterError("DEMO_DB_WRITE_URL is not configured")
+
+        try:
+            with self._connect_fn(self._write_url) as conn, closing(conn.cursor()) as cur:
+                if self._write_url.startswith("postgres"):
+                    cur.execute(f"SET LOCAL statement_timeout = '{self._timeout_ms}ms'")
+                cur.execute(normalized_sql)
+                rowcount = cur.rowcount
+                conn.commit()
+                return {"rowcount": rowcount, "sql": normalized_sql}
+        except SQLAdapterError:
+            raise
+        except Exception as exc:
+            raise SQLAdapterError(f"SQL execution failed: {exc}") from exc
 
 
 class StubSQLAdapter:
