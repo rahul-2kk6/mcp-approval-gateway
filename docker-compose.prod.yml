@@ -1,0 +1,31 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+  app:
+    restart: unless-stopped
+    ports: !reset []
+    expose:
+      - "8000"
+
+  worker:
+    restart: unless-stopped
+
+  db:
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:
